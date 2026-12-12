@@ -129,14 +129,15 @@ class GroupViewModel : ViewModel() {
         loadGroupDetail(groupId)
     }
 
-    fun addStationToGroup(groupId: String, stationId: String) {
+    fun addStationsToGroup(groupId: String, stationIds: List<String>) {
+        if (stationIds.isEmpty()) return
         viewModelScope.launch {
             try {
-                groupRepo.addStationToGroup(groupId, stationId)
+                groupRepo.addStationsToGroup(groupId, stationIds)
                 loadGroupDetail(groupId)
             } catch (e: Exception) {
-                errorMessage.value = "Could not add station to group: ${e.message}"
-                Log.e("GroupVM", "Add station to group error", e)
+                errorMessage.value = "Could not add stations to group: ${e.message}"
+                Log.e("GroupVM", "Add stations error", e)
             }
         }
     }
@@ -178,7 +179,7 @@ class GroupViewModel : ViewModel() {
                 val updated = stationRepo.getStations(true)
                 val newStation = updated.find { it.name == name }
                 if (newStation != null) {
-                    groupRepo.addStationToGroup(groupId, newStation.id)
+                    groupRepo.addStationsToGroup(groupId, listOf(newStation.id))
                 }
                 loadGroupDetail(groupId)
             } catch (e: Exception) {

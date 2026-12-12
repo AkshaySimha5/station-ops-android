@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +44,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -305,35 +307,55 @@ fun GroupDetailScreen(
             )
         }
 
-        // Add existing station dialog — shows stations not yet in this group
+        // Add existing stations dialog — multi-selection support
         if (showAddExistingDialog) {
             val available = viewModel.availableStations
+            val selectedStationIds = remember { mutableStateListOf<String>() }
+
             AlertDialog(
                 onDismissRequest = { showAddExistingDialog = false },
-                title = { Text("Add Station to Group") },
+                title = { Text("Add Stations to Group") },
                 text = {
                     if (available.isEmpty()) {
                         Text("All stations are already in this group.")
                     } else {
                         LazyColumn {
                             items(available, key = { it.id }) { station ->
+                                val isSelected = station.id in selectedStationIds
                                 Card(
                                     modifier = Modifier
                                         .padding(vertical = 4.dp)
                                         .fillMaxWidth()
                                         .clickable {
-                                            viewModel.addStationToGroup(groupId, station.id)
-                                            showAddExistingDialog = false
+                                            if (isSelected) {
+                                                selectedStationIds.remove(station.id)
+                                            } else {
+                                                selectedStationIds.add(station.id)
+                                            }
                                         },
                                     shape = RoundedCornerShape(12.dp),
                                     colors = CardDefaults.cardColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                        containerColor = if (isSelected)
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        else
+                                            MaterialTheme.colorScheme.surfaceVariant
                                     )
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            onCheckedChange = { checked ->
+                                                if (checked) {
+                                                    selectedStationIds.add(station.id)
+                                                } else {
+                                                    selectedStationIds.remove(station.id)
+                                                }
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Icon(
                                             Icons.Outlined.Business,
                                             contentDescription = null,
@@ -343,7 +365,8 @@ fun GroupDetailScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Text(
                                             text = station.name,
-                                            style = MaterialTheme.typography.bodyLarge
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }
@@ -351,9 +374,28 @@ fun GroupDetailScreen(
                         }
                     }
                 },
-                confirmButton = {},
+                confirmButton = {
+                    if (available.isNotEmpty()) {
+                        Button(
+                            onClick = {
+                                if (selectedStationIds.isNotEmpty()) {
+                                    viewModel.addStationsToGroup(groupId, selectedStationIds.toList())
+                                    showAddExistingDialog = false
+                                }
+                            },
+                            enabled = selectedStationIds.isNotEmpty()
+                        ) {
+                            Text(
+                                if (selectedStationIds.isNotEmpty())
+                                    "Add (${selectedStationIds.size})"
+                                else
+                                    "Add Selected"
+                            )
+                        }
+                    }
+                },
                 dismissButton = {
-                    TextButton(onClick = { showAddExistingDialog = false }) { Text("Close") }
+                    TextButton(onClick = { showAddExistingDialog = false }) { Text("Cancel") }
                 }
             )
         }

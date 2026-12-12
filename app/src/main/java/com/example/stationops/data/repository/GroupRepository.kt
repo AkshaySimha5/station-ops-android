@@ -32,9 +32,10 @@ class GroupRepository {
             .await()
     }
 
-    suspend fun addStationToGroup(groupId: String, stationId: String) {
+    suspend fun addStationsToGroup(groupId: String, stationIds: List<String>) {
+        if (stationIds.isEmpty()) return
         collection.document(groupId)
-            .update("stationIds", FieldValue.arrayUnion(stationId))
+            .update("stationIds", FieldValue.arrayUnion(*stationIds.toTypedArray()))
             .await()
     }
 
