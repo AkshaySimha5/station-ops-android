@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
@@ -50,6 +51,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -94,6 +96,8 @@ fun StationDetailScreen(
 ) {
     val groupedUploads by viewModel.groupedUploads
     val context = LocalContext.current
+    var currentStationName by remember(stationName) { mutableStateOf(stationName) }
+    var showRenameDialog by remember { mutableStateOf(false) }
     var fileToDelete by remember { mutableStateOf<Upload?>(null) }
     var selectedImageUrl by remember { mutableStateOf<String?>(null) }
     var pendingDownload by remember { mutableStateOf<Upload?>(null) }
@@ -163,9 +167,16 @@ fun StationDetailScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = stationName,
+                        text = currentStationName,
                         fontWeight = FontWeight.SemiBold
                     )
+                },
+                actions = {
+                    if (isAdmin) {
+                        IconButton(onClick = { showRenameDialog = true }) {
+                            Icon(Icons.Default.Edit, contentDescription = "Rename Station")
+                        }
+                    }
                 }
             )
         },
@@ -266,7 +277,6 @@ fun StationDetailScreen(
                                                 file = file,
                                                 context = context,
                                                 isAdmin = isAdmin,
-                                                stationName = stationName,
                                                 onImageClick = { url -> selectedImageUrl = url },
                                                 onDeleteClick = { clickedFile -> fileToDelete = clickedFile },
                                                 onDownloadClick = { clickedFile ->
@@ -360,6 +370,42 @@ fun StationDetailScreen(
                     }
                 )
             }
+
+            // Rename Station Dialog
+            if (showRenameDialog) {
+                var renameText by remember { mutableStateOf(currentStationName) }
+                AlertDialog(
+                    onDismissRequest = { showRenameDialog = false },
+                    title = { Text("Rename Station") },
+                    text = {
+                        OutlinedTextField(
+                            value = renameText,
+                            onValueChange = { renameText = it },
+                            label = { Text("Station Name") },
+                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (renameText.isNotBlank()) {
+                                    val newName = renameText.trim()
+                                    viewModel.renameStation(stationId, newName) {
+                                        currentStationName = newName
+                                    }
+                                    showRenameDialog = false
+                                }
+                            },
+                            enabled = renameText.isNotBlank()
+                        ) { Text("Save") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRenameDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
         }
     }
 }
@@ -369,7 +415,6 @@ fun RowScope.FileItemView(
     file: Upload,
     context: Context,
     isAdmin: Boolean,
-    stationName: String,
     onImageClick: (String) -> Unit,
     onDeleteClick: (Upload) -> Unit,
     onDownloadClick: (Upload) -> Unit = {}
@@ -390,7 +435,7 @@ fun RowScope.FileItemView(
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         context.startActivity(intent)
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         Toast.makeText(context, "No app found to open this file", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -587,7 +632,7 @@ private fun isFileAlreadyDownloaded(upload: Upload, stationName: String): Boolea
     val dateString = format.format(date)
     val safeStationName = stationName.replace(" ", "_")
     val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(upload.type) ?: "bin"
-    val finalFileName = "${safeStationName}_${dateString}.$extension"
+    val finalFileName = "${safeStationName}_$dateString.$extension"
     val folderPath = "Work_Photos_Videos/$safeStationName"
     val file = File(
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -644,7 +689,7 @@ private fun downloadFile(
         }.addOnFailureListener {
             enqueueWithMime(mimeType)
         }
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         enqueueWithMime(mimeType)
     }
 }

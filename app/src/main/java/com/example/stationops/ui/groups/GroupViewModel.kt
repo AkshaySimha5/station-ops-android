@@ -73,6 +73,31 @@ class GroupViewModel : ViewModel() {
         }
     }
 
+    fun renameGroup(groupId: String, newName: String) {
+        viewModelScope.launch {
+            try {
+                groupRepo.updateGroupName(groupId, newName)
+                loadGroups()
+                loadGroupDetail(groupId)
+            } catch (e: Exception) {
+                errorMessage.value = "Could not rename group: ${e.message}"
+                Log.e("GroupVM", "Rename group error", e)
+            }
+        }
+    }
+
+    fun renameStationInGroup(stationId: String, newName: String, groupId: String) {
+        viewModelScope.launch {
+            try {
+                stationRepo.updateStationName(stationId, newName)
+                loadGroupDetail(groupId)
+            } catch (e: Exception) {
+                errorMessage.value = "Could not rename station: ${e.message}"
+                Log.e("GroupVM", "Rename station error", e)
+            }
+        }
+    }
+
     fun loadGroupDetail(groupId: String) {
         viewModelScope.launch {
             if (!isRefreshing.value) {

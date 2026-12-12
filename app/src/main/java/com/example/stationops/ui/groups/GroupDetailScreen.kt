@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Business
@@ -55,7 +56,7 @@ import com.example.stationops.data.model.Station
 /**
  * Full-screen detail view for a single group.
  * Shows the stations that belong to the group with controls to
- * add/remove stations, create new stations, toggle, and delete.
+ * add/remove stations, create new stations, rename group/stations, toggle, and delete.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,11 +67,15 @@ fun GroupDetailScreen(
     onStationClick: (String, String) -> Unit,
     onBack: () -> Unit
 ) {
+    val selectedGroup by viewModel.selectedGroup
+    val displayGroupName = selectedGroup?.name ?: groupName
     val stations by viewModel.groupStations
     val isRefreshing by viewModel.isRefreshing
 
     var showAddExistingDialog by remember { mutableStateOf(false) }
     var showCreateStationDialog by remember { mutableStateOf(false) }
+    var showRenameGroupDialog by remember { mutableStateOf(false) }
+    var stationToRename by remember { mutableStateOf<Station?>(null) }
     var stationToDelete by remember { mutableStateOf<Station?>(null) }
     var stationToRemove by remember { mutableStateOf<Station?>(null) }
 
@@ -87,7 +92,7 @@ fun GroupDetailScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        text = groupName,
+                        text = displayGroupName,
                         fontWeight = FontWeight.SemiBold
                     )
                 },
@@ -97,6 +102,9 @@ fun GroupDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showRenameGroupDialog = true }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Rename Group")
+                    }
                     IconButton(onClick = { showCreateStationDialog = true }) {
                         Icon(Icons.Default.Add, contentDescription = "Create Station")
                     }
@@ -190,6 +198,15 @@ fun GroupDetailScreen(
                                 }
                             }
 
+                            // Rename station in group
+                            IconButton(onClick = { stationToRename = station }) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Rename Station",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
                             // Remove from group
                             IconButton(onClick = { stationToRemove = station }) {
                                 Icon(
@@ -218,6 +235,74 @@ fun GroupDetailScreen(
                     }
                 }
             }
+        }
+
+        // Rename Group Dialog
+        if (showRenameGroupDialog) {
+            var renameText by remember { mutableStateOf(displayGroupName) }
+            AlertDialog(
+                onDismissRequest = { showRenameGroupDialog = false },
+                title = { Text("Rename Group") },
+                text = {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        label = { Text("Group Name") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (renameText.isNotBlank()) {
+                                viewModel.renameGroup(groupId, renameText.trim())
+                                showRenameGroupDialog = false
+                            }
+                        },
+                        enabled = renameText.isNotBlank()
+                    ) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRenameGroupDialog = false }) { Text("Cancel") }
+                }
+            )
+        }
+
+        // Rename Station Dialog
+        if (stationToRename != null) {
+            var renameText by remember { mutableStateOf(stationToRename?.name ?: "") }
+            AlertDialog(
+                onDismissRequest = { stationToRename = null },
+                title = { Text("Rename Station") },
+                text = {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        label = { Text("Station Name") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            stationToRename?.let { st ->
+                                if (renameText.isNotBlank()) {
+                                    viewModel.renameStationInGroup(st.id, renameText.trim(), groupId)
+                                }
+                            }
+                            stationToRename = null
+                        },
+                        enabled = renameText.isNotBlank()
+                    ) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { stationToRename = null }) { Text("Cancel") }
+                }
+            )
         }
 
         // Add existing station dialog — shows stations not yet in this group

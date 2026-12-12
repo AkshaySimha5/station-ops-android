@@ -15,12 +15,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,7 +45,7 @@ import com.example.stationops.data.model.StationGroup
 
 /**
  * Content composable for the Groups tab inside the admin dashboard.
- * Shows the list of groups with create / delete controls.
+ * Shows the list of groups with create / edit / delete controls.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +59,7 @@ fun GroupListContent(
 
     var showAddDialog by remember { mutableStateOf(false) }
     var groupToDelete by remember { mutableStateOf<StationGroup?>(null) }
+    var groupToRename by remember { mutableStateOf<StationGroup?>(null) }
 
     val pullState = rememberPullToRefreshState()
 
@@ -126,6 +128,14 @@ fun GroupListContent(
                             )
                         }
 
+                        IconButton(onClick = { groupToRename = group }) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Rename Group",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
                         IconButton(onClick = { groupToDelete = group }) {
                             Icon(
                                 Icons.Default.Delete,
@@ -168,6 +178,41 @@ fun GroupListContent(
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Rename Group Dialog
+    if (groupToRename != null) {
+        var renameText by remember { mutableStateOf(groupToRename?.name ?: "") }
+        AlertDialog(
+            onDismissRequest = { groupToRename = null },
+            title = { Text("Rename Group") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("Group Name") },
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        groupToRename?.let { gr ->
+                            if (renameText.isNotBlank()) {
+                                viewModel.renameGroup(gr.id, renameText.trim())
+                            }
+                        }
+                        groupToRename = null
+                    },
+                    enabled = renameText.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { groupToRename = null }) { Text("Cancel") }
             }
         )
     }

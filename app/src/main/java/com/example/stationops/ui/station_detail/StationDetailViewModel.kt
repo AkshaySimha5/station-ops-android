@@ -34,6 +34,17 @@ class StationDetailViewModel : ViewModel() {
         UploadRecoveryManager.triggerRecovery(context)
     }
 
+    fun renameStation(stationId: String, newName: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                stationRepo.updateStationName(stationId, newName)
+                onSuccess()
+            } catch (e: Exception) {
+                Log.e("StationDetailVM", "Rename error: ${e.message}")
+            }
+        }
+    }
+
     fun loadUploads(stationId: String) {
         authRepo.getCurrentUserId() ?: return
         viewModelScope.launch {

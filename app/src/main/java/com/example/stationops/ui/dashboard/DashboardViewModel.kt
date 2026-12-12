@@ -108,6 +108,18 @@ class DashboardViewModel : ViewModel() {
         }
     }
 
+    fun renameStation(stationId: String, newName: String, isAdmin: Boolean) {
+        viewModelScope.launch {
+            try {
+                stationRepo.updateStationName(stationId, newName)
+                loadStations(isAdmin)
+            } catch (e: Exception) {
+                errorMessage.value = "Could not rename station: ${e.message}"
+                Log.e("DashboardVM", "Rename Error", e)
+            }
+        }
+    }
+
     fun deleteStation(stationId: String) {
         viewModelScope.launch {
             try {

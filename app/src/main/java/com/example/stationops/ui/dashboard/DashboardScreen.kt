@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Business
@@ -77,6 +78,7 @@ fun DashboardScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var stationToDelete by remember { mutableStateOf<Station?>(null) }
+    var stationToRename by remember { mutableStateOf<Station?>(null) }
     var showFilterMenu by remember { mutableStateOf(false) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -171,6 +173,7 @@ fun DashboardScreen(
                                 stations = viewModel.filteredStations,
                                 isAdmin = true,
                                 onStationClick = onStationClick,
+                                onRenameStation = { stationToRename = it },
                                 onDeleteStation = { stationToDelete = it },
                                 onToggleStation = { viewModel.toggleStation(it) }
                             )
@@ -298,6 +301,41 @@ fun DashboardScreen(
                 }
             )
         }
+
+        // ── Rename Station Dialog ──────────────────────────────────────────
+        if (stationToRename != null) {
+            var renameText by remember { mutableStateOf(stationToRename?.name ?: "") }
+            AlertDialog(
+                onDismissRequest = { stationToRename = null },
+                title = { Text("Rename Station") },
+                text = {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        label = { Text("Station Name") },
+                        shape = RoundedCornerShape(12.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            stationToRename?.let { st ->
+                                if (renameText.isNotBlank()) {
+                                    viewModel.renameStation(st.id, renameText.trim(), isAdmin)
+                                }
+                            }
+                            stationToRename = null
+                        },
+                        enabled = renameText.isNotBlank()
+                    ) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { stationToRename = null }) { Text("Cancel") }
+                }
+            )
+        }
     }
 }
 
@@ -310,6 +348,7 @@ private fun StationListContent(
     stations: List<Station>,
     isAdmin: Boolean,
     onStationClick: (String, String) -> Unit,
+    onRenameStation: (Station) -> Unit = {},
     onDeleteStation: (Station) -> Unit,
     onToggleStation: (Station) -> Unit
 ) {
@@ -385,6 +424,13 @@ private fun StationListContent(
                     }
 
                     if (isAdmin) {
+                        IconButton(onClick = { onRenameStation(station) }) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "Rename Station",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         IconButton(onClick = { onDeleteStation(station) }) {
                             Icon(
                                 Icons.Default.Delete,

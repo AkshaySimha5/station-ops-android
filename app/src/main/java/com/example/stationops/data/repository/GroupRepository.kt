@@ -26,6 +26,12 @@ class GroupRepository {
         collection.document(groupId).delete().await()
     }
 
+    suspend fun updateGroupName(groupId: String, newName: String) {
+        collection.document(groupId)
+            .update("name", newName.trim())
+            .await()
+    }
+
     suspend fun addStationToGroup(groupId: String, stationId: String) {
         collection.document(groupId)
             .update("stationIds", FieldValue.arrayUnion(stationId))
