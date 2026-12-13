@@ -58,7 +58,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 shrinking + optimization makes Compose noticeably faster in release builds.
+            // Reflection-sensitive classes (Firestore models, worker, compressor) are kept in
+            // proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -77,6 +81,10 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFile = project.layout.projectDirectory.file("compose_stability.conf")
 }
 
 dependencies {
@@ -106,4 +114,8 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("com.github.AbedElazizShe:LightCompressor:1.3.3")
+    // Installs the baseline profiles shipped by Compose & other AndroidX libraries so
+    // sideloaded/APK installs get AOT-compiled hot paths (smoother first scrolls).
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
 }

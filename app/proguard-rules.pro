@@ -1,21 +1,15 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Project-specific R8 rules.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep line numbers for readable crash stack traces.
+-keepattributes SourceFile,LineNumberTable,Signature,*Annotation*
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Firestore maps documents onto these classes via reflection (toObject / set).
+-keep class com.example.stationops.data.model.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# WorkManager instantiates workers by class name.
+-keep class com.example.stationops.data.worker.** { *; }
+
+# LightCompressor (video compression) uses reflection-free code, but it ships no consumer
+# rules, so keep it whole to be safe.
+-keep class com.abedelazizshe.lightcompressorlibrary.** { *; }
+-dontwarn com.abedelazizshe.lightcompressorlibrary.**

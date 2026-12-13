@@ -1,6 +1,8 @@
 package com.example.stationops.ui.dashboard
 
 import android.util.Log
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +28,13 @@ class DashboardViewModel : ViewModel() {
     var errorMessage = mutableStateOf<String?>(null)
     var isRefreshing = mutableStateOf(false)
 
+    /** True until the first load finishes; the screen shows a skeleton instead of an empty list. */
+    var isInitialLoad = mutableStateOf(true)
+
+    fun clearError() {
+        errorMessage.value = null
+    }
+
     var stationFilter = mutableStateOf(StationFilter.ALL)
 
     // ── Search ────────────────────────────────────────────────────────────
@@ -41,17 +50,18 @@ class DashboardViewModel : ViewModel() {
      *
      * All three steps operate on the already-loaded in-memory list, so
      * no extra network calls are made when the query or filter changes.
+     * Wrapped in derivedStateOf so the filter + sort only re-runs when the stations,
+     * filter or query actually change, not on every recomposition of the screen.
      */
-    val filteredStations: List<Station>
-        get() {
-            val statusFiltered = when (stationFilter.value) {
-                StationFilter.ALL -> stations.value
-                StationFilter.ACTIVE -> stations.value.filter { it.isUploadEnabled }
-                StationFilter.LOCKED -> stations.value.filter { !it.isUploadEnabled }
-            }
-            return filterStationsByQuery(statusFiltered, searchQuery.value)
-                .sortedBy { it.name.lowercase() }
+    val filteredStations: List<Station> by derivedStateOf {
+        val statusFiltered = when (stationFilter.value) {
+            StationFilter.ALL -> stations.value
+            StationFilter.ACTIVE -> stations.value.filter { it.isUploadEnabled }
+            StationFilter.LOCKED -> stations.value.filter { !it.isUploadEnabled }
         }
+        filterStationsByQuery(statusFiltered, searchQuery.value)
+            .sortedBy { it.name.lowercase() }
+    }
 
     fun setFilter(filter: StationFilter) {
         stationFilter.value = filter
@@ -70,6 +80,7 @@ class DashboardViewModel : ViewModel() {
             } finally {
                 isLoading.value = false
                 isRefreshing.value = false
+                isInitialLoad.value = false
             }
         }
     }

@@ -1,6 +1,8 @@
 package com.example.stationops.ui.groups
 
 import android.util.Log
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,6 +23,14 @@ class GroupViewModel : ViewModel() {
     var isRefreshing = mutableStateOf(false)
     var errorMessage = mutableStateOf<String?>(null)
 
+    /** True until the first load of each list finishes, so screens can show a skeleton. */
+    var groupsInitialLoad = mutableStateOf(true)
+    var detailInitialLoad = mutableStateOf(true)
+
+    fun clearError() {
+        errorMessage.value = null
+    }
+
     // Group detail state
     var selectedGroup = mutableStateOf<StationGroup?>(null)
     var groupStations = mutableStateOf<List<Station>>(emptyList())
@@ -39,6 +49,7 @@ class GroupViewModel : ViewModel() {
             } finally {
                 isLoading.value = false
                 isRefreshing.value = false
+                groupsInitialLoad.value = false
             }
         }
     }
@@ -110,8 +121,9 @@ class GroupViewModel : ViewModel() {
                 allStations.value = stationRepo.getStations(true)
                 // Filter stations belonging to this group
                 if (group != null) {
+                    val memberIds = group.stationIds.toSet()
                     groupStations.value = allStations.value
-                        .filter { it.id in group.stationIds }
+                        .filter { it.id in memberIds }
                         .sortedBy { it.name.lowercase() }
                 }
             } catch (e: Exception) {
@@ -120,6 +132,7 @@ class GroupViewModel : ViewModel() {
             } finally {
                 isLoading.value = false
                 isRefreshing.value = false
+                detailInitialLoad.value = false
             }
         }
     }
@@ -202,12 +215,14 @@ class GroupViewModel : ViewModel() {
         }
     }
 
-    /** Stations that exist but are NOT yet in the current group */
-    val availableStations: List<Station>
-        get() {
-            val groupIds = selectedGroup.value?.stationIds ?: emptyList()
-            return allStations.value
-                .filter { it.id !in groupIds }
-                .sortedBy { it.name.lowercase() }
-        }
+    /**
+     * Stations that exist but are NOT yet in the current group.
+     * derivedStateOf: recomputed only when the group or station list changes.
+     */
+    val availableStations: List<Station> by derivedStateOf {
+        val groupIds = selectedGroup.value?.stationIds?.toSet() ?: emptySet()
+        allStations.value
+            .filter { it.id !in groupIds }
+            .sortedBy { it.name.lowercase() }
+    }
 }

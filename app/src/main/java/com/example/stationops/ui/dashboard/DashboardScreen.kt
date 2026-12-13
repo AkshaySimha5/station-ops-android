@@ -1,66 +1,62 @@
 package com.example.stationops.ui.dashboard
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.outlined.Business
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.stationops.data.model.Station
+import com.example.stationops.ui.components.ConfirmDialog
+import com.example.stationops.ui.components.ErrorSnackbarEffect
+import com.example.stationops.ui.components.ListSkeleton
+import com.example.stationops.ui.components.NameInputDialog
+import com.example.stationops.ui.components.StationActions
+import com.example.stationops.ui.components.StationCard
 import com.example.stationops.ui.groups.GroupListContent
 import com.example.stationops.ui.groups.GroupViewModel
+import com.example.stationops.ui.station_detail.EmptyStateView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,8 +68,10 @@ fun DashboardScreen(
     onLogout: () -> Unit
 ) {
     val isRefreshing by viewModel.isRefreshing
+    val isInitialLoad by viewModel.isInitialLoad
     val currentFilter by viewModel.stationFilter
-    val searchQuery by viewModel.searchQuery             // ← new
+    val searchQuery by viewModel.searchQuery
+    val errorMessage by viewModel.errorMessage
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -81,22 +79,43 @@ fun DashboardScreen(
     var stationToRename by remember { mutableStateOf<Station?>(null) }
     var showFilterMenu by remember { mutableStateOf(false) }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val adminTabs = listOf("Stations", "Groups")
+    // Saveable so the selected tab survives opening a group/station and coming back.
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+    val adminTabs = remember { listOf("Stations", "Groups") }
 
     val groupViewModel: GroupViewModel = viewModel()
 
-    val pullState = rememberPullToRefreshState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // A pinned bar only changes colour while scrolling. The previous collapsing LargeTopAppBar
+    // changed height every frame, forcing the tabs, search field and list to re-layout.
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     LaunchedEffect(Unit) {
+        // First visit shows a skeleton; coming back from a station refreshes silently so
+        // renames made on the detail screen show up.
         viewModel.loadStations(isAdmin)
+    }
+
+    ErrorSnackbarEffect(errorMessage, snackbarHostState) { viewModel.clearError() }
+
+    val onToggle: (Station) -> Unit = { station ->
+        viewModel.toggleStation(station)
+        scope.showUndoSnackbar(
+            snackbarHostState,
+            message = if (station.isUploadEnabled) "Uploads locked for ${station.name}"
+            else "Uploads enabled for ${station.name}"
+        ) {
+            viewModel.toggleStation(station.copy(isUploadEnabled = !station.isUploadEnabled))
+        }
     }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = {
                     Text(
                         text = if (isAdmin) "Admin Dashboard" else "Stations",
@@ -142,9 +161,12 @@ fun DashboardScreen(
             )
         }
     ) { padding ->
-
-        if (isAdmin) {
-            Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+        ) {
+            if (isAdmin) {
                 TabRow(selectedTabIndex = selectedTab) {
                     adminTabs.forEachIndexed { index, title ->
                         Tab(
@@ -154,297 +176,180 @@ fun DashboardScreen(
                         )
                     }
                 }
-
-                when (selectedTab) {
-                    0 -> {
-                        // ── Search bar (Stations tab only) ────────────────
-                        StationSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { viewModel.setSearchQuery(it) }
-                        )
-                        // ─────────────────────────────────────────────────
-                        PullToRefreshBox(
-                            modifier = Modifier.fillMaxSize(),
-                            isRefreshing = isRefreshing,
-                            onRefresh = { viewModel.refreshStations(isAdmin) },
-                            state = pullState
-                        ) {
-                            StationListContent(
-                                stations = viewModel.filteredStations,
-                                isAdmin = true,
-                                onStationClick = onStationClick,
-                                onRenameStation = { stationToRename = it },
-                                onDeleteStation = { stationToDelete = it },
-                                onToggleStation = { viewModel.toggleStation(it) }
-                            )
-                        }
-                    }
-                    1 -> {
-                        GroupListContent(
-                            viewModel = groupViewModel,
-                            onGroupClick = onGroupClick
-                        )
-                    }
-                }
             }
-        } else {
-            // Employee view
-            Column(
-                modifier = Modifier
-                    .padding(padding)
-                    .fillMaxSize()
-            ) {
-                // ── Search bar ────────────────────────────────────────────
+
+            if (!isAdmin || selectedTab == 0) {
                 StationSearchBar(
                     query = searchQuery,
                     onQueryChange = { viewModel.setSearchQuery(it) }
                 )
-                // ─────────────────────────────────────────────────────────
+                val pullState = rememberPullToRefreshState()
                 PullToRefreshBox(
                     modifier = Modifier.fillMaxSize(),
                     isRefreshing = isRefreshing,
                     onRefresh = { viewModel.refreshStations(isAdmin) },
                     state = pullState
                 ) {
-                    // filteredStations: StationFilter.ALL passes all through;
-                    // only the search query is applied for employees.
-                    StationListContent(
-                        stations = viewModel.filteredStations,
-                        isAdmin = false,
-                        onStationClick = onStationClick,
-                        onDeleteStation = {},
-                        onToggleStation = {}
-                    )
+                    val stations = viewModel.filteredStations
+                    when {
+                        isInitialLoad -> ListSkeleton()
+                        stations.isEmpty() -> EmptyStations(
+                            isSearching = searchQuery.isNotBlank(),
+                            isAdmin = isAdmin
+                        )
+                        else -> StationListContent(
+                            stations = stations,
+                            isAdmin = isAdmin,
+                            onStationClick = onStationClick,
+                            onRenameStation = { stationToRename = it },
+                            onDeleteStation = { stationToDelete = it },
+                            onToggleStation = onToggle
+                        )
+                    }
                 }
+            } else {
+                GroupListContent(
+                    viewModel = groupViewModel,
+                    onGroupClick = onGroupClick,
+                    snackbarHostState = snackbarHostState
+                )
             }
         }
 
         // ── Add Station Dialog ─────────────────────────────────────────────
         if (showAddDialog) {
-            var newName by remember { mutableStateOf("") }
-            AlertDialog(
-                onDismissRequest = { showAddDialog = false },
-                title = { Text("Add Station") },
-                text = {
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text("Station Name") },
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            NameInputDialog(
+                title = "Add Station",
+                label = "Station Name",
+                confirmText = "Create",
+                onConfirm = { name ->
+                    viewModel.addStation(name)
+                    showAddDialog = false
                 },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            if (newName.isNotBlank()) {
-                                viewModel.addStation(newName.trim())
-                                showAddDialog = false
-                            }
-                        },
-                        enabled = newName.isNotBlank()
-                    ) { Text("Create") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
-                }
+                onDismiss = { showAddDialog = false }
             )
         }
 
         // ── Logout Dialog ──────────────────────────────────────────────────
         if (showLogoutDialog) {
-            AlertDialog(
-                onDismissRequest = { showLogoutDialog = false },
-                title = { Text("Logout") },
-                text = { Text("Are you sure you want to log out?") },
-                confirmButton = {
-                    Button(onClick = {
-                        showLogoutDialog = false
-                        viewModel.logoutUser()
-                        onLogout()
-                    }) { Text("Logout") }
+            ConfirmDialog(
+                title = "Logout",
+                message = "Are you sure you want to log out?",
+                confirmText = "Logout",
+                onConfirm = {
+                    showLogoutDialog = false
+                    viewModel.logoutUser()
+                    onLogout()
                 },
-                dismissButton = {
-                    TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") }
-                }
+                onDismiss = { showLogoutDialog = false }
             )
         }
 
         // ── Delete Confirmation Dialog ─────────────────────────────────────
-        if (stationToDelete != null) {
-            AlertDialog(
-                onDismissRequest = { stationToDelete = null },
-                icon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                title = { Text("Delete Station?") },
-                text = {
-                    Text(
-                        "Warning: This will permanently remove '${stationToDelete?.name}' from the online database.\n\n" +
-                                "This action cannot be undone. Please verify that you have downloaded any necessary files locally before proceeding."
-                    )
+        stationToDelete?.let { station ->
+            ConfirmDialog(
+                title = "Delete Station?",
+                message = "Warning: This will permanently remove '${station.name}' from the online database.\n\n" +
+                        "This action cannot be undone. Please verify that you have downloaded any necessary files locally before proceeding.",
+                confirmText = "Delete Permanently",
+                destructive = true,
+                icon = Icons.Default.Delete,
+                onConfirm = {
+                    viewModel.deleteStation(station.id)
+                    stationToDelete = null
                 },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            stationToDelete?.let { viewModel.deleteStation(it.id) }
-                            stationToDelete = null
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                    ) {
-                        Text("Delete Permanently")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { stationToDelete = null }) {
-                        Text("Cancel")
-                    }
-                }
+                onDismiss = { stationToDelete = null }
             )
         }
 
         // ── Rename Station Dialog ──────────────────────────────────────────
-        if (stationToRename != null) {
-            var renameText by remember { mutableStateOf(stationToRename?.name ?: "") }
-            AlertDialog(
-                onDismissRequest = { stationToRename = null },
-                title = { Text("Rename Station") },
-                text = {
-                    OutlinedTextField(
-                        value = renameText,
-                        onValueChange = { renameText = it },
-                        label = { Text("Station Name") },
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        stationToRename?.let { station ->
+            NameInputDialog(
+                title = "Rename Station",
+                label = "Station Name",
+                confirmText = "Save",
+                initialValue = station.name,
+                onConfirm = { newName ->
+                    viewModel.renameStation(station.id, newName, isAdmin)
+                    stationToRename = null
                 },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            stationToRename?.let { st ->
-                                if (renameText.isNotBlank()) {
-                                    viewModel.renameStation(st.id, renameText.trim(), isAdmin)
-                                }
-                            }
-                            stationToRename = null
-                        },
-                        enabled = renameText.isNotBlank()
-                    ) { Text("Save") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { stationToRename = null }) { Text("Cancel") }
-                }
+                onDismiss = { stationToRename = null }
             )
         }
     }
 }
 
 /**
- * Extracted station list composable used by both the Stations tab and the
- * employee view.  Keeps the original station card layout intact.
+ * Shows a snackbar with an Undo action, replacing any snackbar already on screen so
+ * rapid actions don't queue up a long line of messages.
+ */
+fun CoroutineScope.showUndoSnackbar(
+    snackbarHostState: SnackbarHostState,
+    message: String,
+    onUndo: () -> Unit
+) {
+    launch {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        // Material 3 defaults a snackbar with an action to SnackbarDuration.Indefinite, which
+        // left the Undo message on screen forever. Long ≈ 10 s: enough time to tap Undo.
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = "Undo",
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) onUndo()
+    }
+}
+
+@Composable
+private fun EmptyStations(isSearching: Boolean, isAdmin: Boolean) {
+    // Inside a scrollable list so pull-to-refresh still works on an empty screen.
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Box(Modifier.fillParentMaxSize()) {
+                EmptyStateView(
+                    message = when {
+                        isSearching -> "No stations match your search."
+                        isAdmin -> "No stations yet.\nTap + to add one."
+                        else -> "No stations are open for uploads right now."
+                    },
+                    icon = if (isSearching) Icons.Default.SearchOff else Icons.Outlined.Business
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Station list used by both the Stations tab and the employee view.
  */
 @Composable
 private fun StationListContent(
     stations: List<Station>,
     isAdmin: Boolean,
     onStationClick: (String, String) -> Unit,
-    onRenameStation: (Station) -> Unit = {},
+    onRenameStation: (Station) -> Unit,
     onDeleteStation: (Station) -> Unit,
     onToggleStation: (Station) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            horizontal = 16.dp,
-            vertical = 8.dp
-        )
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     ) {
-        items(stations, key = { it.id }) { station ->
-            Card(
-                modifier = Modifier
-                    .padding(vertical = 6.dp)
-                    .fillMaxWidth()
-                    .clickable { onStationClick(station.id, station.name) },
-                shape = RoundedCornerShape(16.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Business,
-                        contentDescription = null,
-                        modifier = Modifier.size(40.dp),
-                        tint = if (station.isUploadEnabled)
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.outline
+        items(stations, key = { it.id }, contentType = { "station" }) { station ->
+            StationCard(
+                station = station,
+                onClick = { onStationClick(station.id, station.name) },
+                modifier = Modifier.animateItem(),
+                showAdminControls = isAdmin,
+                onToggle = { onToggleStation(station) },
+                menuActions = if (isAdmin) {
+                    listOf(
+                        StationActions.rename { onRenameStation(station) },
+                        StationActions.delete { onDeleteStation(station) }
                     )
-
-                    Spacer(modifier = Modifier.width(16.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = station.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        if (isAdmin) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(top = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (station.isUploadEnabled)
-                                        Icons.Default.CheckCircle
-                                    else
-                                        Icons.Default.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (station.isUploadEnabled)
-                                        MaterialTheme.colorScheme.primary
-                                    else
-                                        MaterialTheme.colorScheme.error
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (station.isUploadEnabled) "Active" else "Locked",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (station.isUploadEnabled)
-                                        MaterialTheme.colorScheme.primary
-                                    else
-                                        MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                    }
-
-                    if (isAdmin) {
-                        IconButton(onClick = { onRenameStation(station) }) {
-                            Icon(
-                                Icons.Default.Edit,
-                                contentDescription = "Rename Station",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(onClick = { onDeleteStation(station) }) {
-                            Icon(
-                                Icons.Default.Delete,
-                                contentDescription = "Delete Station",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Switch(
-                            checked = station.isUploadEnabled,
-                            onCheckedChange = { onToggleStation(station) }
-                        )
-                    }
-                }
-            }
+                } else emptyList()
+            )
         }
     }
 }

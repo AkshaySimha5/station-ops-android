@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.abedelazizshe.lightcompressorlibrary.CompressionListener
 import com.abedelazizshe.lightcompressorlibrary.VideoCompressor
 import com.abedelazizshe.lightcompressorlibrary.VideoQuality
@@ -57,6 +58,10 @@ class FileUploadWorker(
         const val KEY_STATION_ID = "station_id"
         const val KEY_USER_ID = "user_id"
         const val KEY_IS_ADMIN = "is_admin"
+        /** Progress key (0–100) published while the file is transferring. */
+        const val KEY_PROGRESS = "progress"
+        /** Tag prefix that links a work request to its upload document id. */
+        const val TAG_UPLOAD_ID_PREFIX = "upload_id:"
 
         // Legacy compatibility keys
         const val KEY_FILE_PATHS = "file_paths"
@@ -269,10 +274,18 @@ class FileUploadWorker(
 
             val uploadTask = storageRef.putFile(Uri.fromFile(uploadFile), metadata)
 
+            var lastPercent = -1
             uploadTask.addOnProgressListener { snapshot ->
                 if (snapshot.totalByteCount > 0) {
                     val percent = (snapshot.bytesTransferred * 100 / snapshot.totalByteCount).toInt()
-                    updateProgressNotification("Uploading ($percent%)", percent, 100)
+                    // Firebase fires this many times per percent; only act when it changes, so
+                    // the notification and the WorkManager DB aren't hammered while scrolling.
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        updateProgressNotification("Uploading ($percent%)", percent, 100)
+                        // Also publish progress so the station grid can show it on the tile.
+                        setProgressAsync(workDataOf(KEY_PROGRESS to percent))
+                    }
                 }
             }
 
@@ -592,4 +605,4 @@ class FileUploadWorker(
             .build()
         notificationManager.notify(notificationId + 2, notification)
     }
-}
+}

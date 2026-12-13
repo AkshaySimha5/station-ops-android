@@ -137,6 +137,40 @@ object UploadRecoveryManager {
         }
     }
 
+    /**
+     * Retries one failed upload right away, using the local copy and sidecar that the worker
+     * keeps after a transient failure. Returns false when this device no longer has the file
+     * (it was uploaded from another device, or failed permanently and was cleaned up).
+     */
+    suspend fun retryUpload(context: Context, uploadId: String): Boolean = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val metaFile = File(File(appContext.filesDir, "pending_uploads"), "upload_$uploadId.meta")
+        if (!metaFile.exists()) return@withContext false
+
+        val meta = try {
+            JSONObject(metaFile.readText())
+        } catch (e: Exception) {
+            Log.e(TAG, "retryUpload: corrupt sidecar for $uploadId", e)
+            return@withContext false
+        }
+        val mediaFile = File(meta.optString("filePath"))
+        val stationId = meta.optString("stationId")
+        val userId = meta.optString("userId")
+        if (!mediaFile.exists() || stationId.isEmpty() || userId.isEmpty()) return@withContext false
+        if (FirebaseAuth.getInstance().currentUser?.uid != userId) return@withContext false
+
+        enqueueUploadRequest(
+            context = appContext,
+            uploadId = uploadId,
+            filePath = mediaFile.absolutePath,
+            mimeType = meta.optString("mimeType", "application/octet-stream"),
+            stationId = stationId,
+            userId = userId,
+            isAdmin = meta.optBoolean("isAdmin", false)
+        )
+        true
+    }
+
     fun enqueueUploadRequest(
         context: Context,
         uploadId: String,
@@ -168,6 +202,7 @@ object UploadRecoveryManager {
                 TimeUnit.MILLISECONDS
             )
             .addTag("station_upload")
+            .addTag(FileUploadWorker.TAG_UPLOAD_ID_PREFIX + uploadId)
             .build()
 
         WorkManager.getInstance(context).enqueueUniqueWork(

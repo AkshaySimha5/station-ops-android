@@ -3,6 +3,7 @@ package com.example.stationops.data.repository
 import android.util.Log
 import com.example.stationops.data.model.Station
 import com.example.stationops.data.model.Upload
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.storage.FirebaseStorage
@@ -54,6 +55,32 @@ class StationRepository {
             val upload = doc.toObject(Upload::class.java)
             upload?.copy(id = doc.id)
         }
+    }
+
+    /** One page of uploads, newest first, plus the cursor to fetch the next page (null at the end). */
+    data class UploadPage(val uploads: List<Upload>, val nextCursor: DocumentSnapshot?)
+
+    /**
+     * Same query as [getUploads], fetched [pageSize] documents at a time so stations with a long
+     * history open quickly. Pass the previous page's [UploadPage.nextCursor] as [after].
+     */
+    suspend fun getUploadsPage(
+        stationId: String,
+        pageSize: Long,
+        after: DocumentSnapshot? = null
+    ): UploadPage {
+        var query = db.collection("uploads")
+            .whereEqualTo("stationId", stationId)
+            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .limit(pageSize)
+        if (after != null) query = query.startAfter(after)
+
+        val snapshot = query.get().await()
+        val uploads = snapshot.documents.mapNotNull { doc ->
+            doc.toObject(Upload::class.java)?.copy(id = doc.id)
+        }
+        val cursor = if (snapshot.size() < pageSize) null else snapshot.documents.lastOrNull()
+        return UploadPage(uploads, cursor)
     }
 
     suspend fun deleteFile(upload: Upload) {

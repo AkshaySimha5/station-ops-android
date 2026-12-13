@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.StationOps" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- App theme: light variant. The night variant lives in values-night/themes.xml so the
+         window background matches the Compose theme and there is no white flash in dark mode. -->
+    <style name="Theme.StationOps" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/app_background</item>
+    </style>
+
+    <!-- Launch theme shown by the SplashScreen API, then swapped for Theme.StationOps. -->
+    <style name="Theme.StationOps.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/app_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.StationOps</item>
+    </style>
 </resources>

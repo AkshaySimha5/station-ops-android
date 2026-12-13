@@ -4,6 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -28,6 +33,7 @@ import com.example.stationops.ui.theme.StationOpsTheme
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
 
         // Initialize session-wide orphaned upload recovery manager
@@ -38,7 +44,27 @@ class MainActivity : ComponentActivity() {
             StationOpsTheme {
                 val navController = rememberNavController()
 
-                NavHost(navController = navController, startDestination = Routes.LOGIN) {
+                // Shared-axis style transitions: new screens slide in from the right, going
+                // back slides them out. Short durations keep navigation feeling snappy.
+                val duration = 280
+                NavHost(
+                    navController = navController,
+                    startDestination = Routes.LOGIN,
+                    enterTransition = {
+                        slideIntoContainer(
+                            AnimatedContentTransitionScope.SlideDirection.Start,
+                            tween(duration)
+                        ) { it / 4 } + fadeIn(tween(duration))
+                    },
+                    exitTransition = { fadeOut(tween(duration / 2)) },
+                    popEnterTransition = { fadeIn(tween(duration)) },
+                    popExitTransition = {
+                        slideOutOfContainer(
+                            AnimatedContentTransitionScope.SlideDirection.End,
+                            tween(duration)
+                        ) { it / 4 } + fadeOut(tween(duration / 2))
+                    }
+                ) {
 
                     composable(Routes.LOGIN) {
                         val vm = viewModel<LoginViewModel>()
@@ -97,7 +123,8 @@ class MainActivity : ComponentActivity() {
                             viewModel = vm,
                             stationId = stationId,
                             isAdmin = (role == "admin"),
-                            stationName = stationName
+                            stationName = stationName,
+                            onBack = { navController.popBackStack() }
                         )
                     }
                 }
