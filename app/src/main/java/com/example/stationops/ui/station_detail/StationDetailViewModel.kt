@@ -13,9 +13,12 @@ import com.example.stationops.data.model.Upload
 import com.example.stationops.data.repository.AuthRepository
 import com.example.stationops.data.repository.StationRepository
 import com.example.stationops.data.util.UploadRecoveryManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -66,15 +69,22 @@ class StationDetailViewModel : ViewModel() {
 
     fun uploadFilesInBackground(context: Context, uris: List<Uri>, stationId: String, isAdmin: Boolean) {
         val userId = authRepo.getCurrentUserId() ?: return
+        // Use the application context: the copy can outlive the screen (rotation, back press),
+        // and holding the Activity here would leak it.
+        val appContext = context.applicationContext
 
         viewModelScope.launch {
-            try {
-                val tempDir = File(context.filesDir, "pending_uploads").also { it.mkdirs() }
-                val workManager = WorkManager.getInstance(context)
-                val requests = mutableListOf<OneTimeWorkRequest>()
+            val workManager = WorkManager.getInstance(appContext)
+
+            // Copying large videos must not run on the main thread (it would freeze the UI
+            // and can trigger "App Not Responding"), so all file I/O happens on Dispatchers.IO.
+            val (requests, failures) = withContext(Dispatchers.IO) {
+                val tempDir = File(appContext.filesDir, "pending_uploads").also { it.mkdirs() }
+                val queued = mutableListOf<OneTimeWorkRequest>()
+                var failed = 0
 
                 uris.forEach { uri ->
-                    val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val mimeType = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
                     val uploadId = UUID.randomUUID().toString()
 
                     val extension = when {
@@ -87,7 +97,7 @@ class StationDetailViewModel : ViewModel() {
                     val metaFile = File(tempDir, "upload_$uploadId.meta")
 
                     try {
-                        val stream = context.contentResolver.openInputStream(uri)
+                        val stream = appContext.contentResolver.openInputStream(uri)
                             ?: throw IOException("Could not open stream for URI: $uri — permission may have been revoked")
 
                         stream.use { input ->
@@ -111,8 +121,8 @@ class StationDetailViewModel : ViewModel() {
                         }
                         metaFile.writeText(meta.toString())
 
-                        val request = UploadRecoveryManager.enqueueUploadRequest(
-                            context = context,
+                        queued += UploadRecoveryManager.enqueueUploadRequest(
+                            context = appContext,
                             uploadId = uploadId,
                             filePath = tempFile.absolutePath,
                             mimeType = mimeType,
@@ -120,27 +130,40 @@ class StationDetailViewModel : ViewModel() {
                             userId = userId,
                             isAdmin = isAdmin
                         )
-                        requests.add(request)
-                    } catch (e: Exception) {
+                    } catch (e: CancellationException) {
                         tempFile.delete()
                         metaFile.delete()
                         throw e
+                    } catch (e: Exception) {
+                        // Skip this file but keep going with the rest of the selection.
+                        Log.e("StationDetailVM", "Could not queue $uri: ${e.message}", e)
+                        tempFile.delete()
+                        metaFile.delete()
+                        failed++
                     }
                 }
+                queued to failed
+            }
 
-                Toast.makeText(context, "${requests.size} upload(s) queued in background", Toast.LENGTH_SHORT).show()
+            val message = when {
+                failures == 0 -> "${requests.size} upload(s) queued in background"
+                requests.isEmpty() -> "Could not read the selected file(s). Nothing was uploaded."
+                else -> "${requests.size} upload(s) queued, $failures file(s) could not be read"
+            }
+            Toast.makeText(
+                appContext,
+                message,
+                if (failures == 0) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+            ).show()
 
-                // Reload uploads upon completion of any request
-                requests.forEach { req ->
-                    viewModelScope.launch {
-                        workManager.getWorkInfoByIdFlow(req.id)
-                            .filter { it?.state?.isFinished == true }
-                            .first()
-                        loadUploads(stationId)
-                    }
+            // Reload uploads upon completion of any request
+            requests.forEach { req ->
+                viewModelScope.launch {
+                    workManager.getWorkInfoByIdFlow(req.id)
+                        .filter { it?.state?.isFinished == true }
+                        .first()
+                    loadUploads(stationId)
                 }
-            } catch (e: Exception) {
-                Toast.makeText(context, "Error starting upload: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }

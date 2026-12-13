@@ -25,14 +25,20 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
 import com.google.firebase.storage.StorageMetadata
+import com.google.firebase.storage.UploadTask
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -55,6 +61,14 @@ class FileUploadWorker(
         // Legacy compatibility keys
         const val KEY_FILE_PATHS = "file_paths"
         const val KEY_MIME_TYPES = "mime_types"
+
+        /**
+         * Maximum number of attempts for transient failures. With WorkManager's exponential
+         * backoff starting at 10s this spans roughly 40 minutes of retries. After that the
+         * upload is marked FAILED but the local files are kept, so UploadRecoveryManager
+         * gives it a fresh set of attempts on the next app launch or sign-in.
+         */
+        const val MAX_ATTEMPTS = 8
     }
 
     private val notificationId: Int by lazy {
@@ -96,14 +110,33 @@ class FileUploadWorker(
             return Result.failure()
         }
 
+        // The upload must run as the user who queued it: the storage path and uploaderId
+        // come from that user. If someone else is signed in now, leave the local files in
+        // place so UploadRecoveryManager re-enqueues it when the original user signs in.
+        if (currentUser.uid != userId) {
+            Log.w(
+                "FileUploadWorker",
+                "Upload $uploadId belongs to a different user than the one signed in – deferring"
+            )
+            notificationManager.cancel(notificationId)
+            return Result.failure()
+        }
+
         try {
             currentUser.getIdToken(true).await()
             Log.d("FileUploadWorker", "Auth token refreshed for uid=${currentUser.uid}")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("FileUploadWorker", "Token refresh failed: ${e.message}", e)
             if (e is FirebaseNetworkException) {
-                Log.w("FileUploadWorker", "Token refresh failed due to network — scheduling retry")
-                return Result.retry()
+                if (runAttemptCount + 1 < MAX_ATTEMPTS) {
+                    Log.w("FileUploadWorker", "Token refresh failed due to network — scheduling retry")
+                    return Result.retry()
+                }
+                Log.w("FileUploadWorker", "Token refresh still failing after $MAX_ATTEMPTS attempts — deferring to recovery")
+                showFailureNotification("Upload paused: no connection. It will resume after the app restarts or you sign in again.")
+                return Result.failure()
             }
             showFailureNotification("Authentication expired. Please log in again.")
             return Result.failure()
@@ -118,11 +151,13 @@ class FileUploadWorker(
             val sourceFile = File(filePath)
             if (!sourceFile.exists()) {
                 Log.e("FileUploadWorker", "Temp file missing for upload $uploadId: $filePath")
+                markFailed(docRef)
                 cleanupTempFile(filePath, uploadId)
                 return Result.failure()
             }
             if (sourceFile.length() == 0L) {
                 Log.e("FileUploadWorker", "Temp file zero bytes for upload $uploadId: $filePath")
+                markFailed(docRef)
                 cleanupTempFile(filePath, uploadId)
                 return Result.failure()
             }
@@ -141,6 +176,8 @@ class FileUploadWorker(
                     }
                     existingPreviewUrl = snapshot.getString("previewUrl") ?: ""
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!isTransientError(e)) {
                     Log.e("FileUploadWorker", "Non-transient error checking existing doc $uploadId: ${e.message}")
@@ -152,6 +189,8 @@ class FileUploadWorker(
             // Step 4. Safely set foreground service (with Android 12+ guard)
             try {
                 setForeground(createForegroundInfo("Preparing upload…", 0, 100))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     e is ForegroundServiceStartNotAllowedException
@@ -196,7 +235,7 @@ class FileUploadWorker(
                         "stations/$stationId/employee_uploads/$userId/previews/$uploadId.jpg"
                     }
                     val previewRef = storage.reference.child(previewStoragePath)
-                    previewRef.putFile(Uri.fromFile(previewFile)).await()
+                    previewRef.putFile(Uri.fromFile(previewFile)).awaitOrCancel()
                     previewUrl = previewRef.downloadUrl.await().toString()
                     previewFile.delete()
                 }
@@ -208,6 +247,8 @@ class FileUploadWorker(
                 "previewUrl" to previewUrl,
                 "type" to uploadMimeType,
                 "uploadStatus" to "UPLOADING",
+                "internalState" to FieldValue.delete(),
+                "failedAt" to FieldValue.delete(),
                 "uploaderId" to userId,
                 "stationId" to stationId,
                 "timestamp" to Timestamp.now()
@@ -235,7 +276,7 @@ class FileUploadWorker(
                 }
             }
 
-            uploadTask.await()
+            uploadTask.awaitOrCancel()
 
             // Step 9. Mark Firestore document as COMPLETED
             val downloadUrl = storageRef.downloadUrl.await().toString()
@@ -252,17 +293,30 @@ class FileUploadWorker(
             Result.success()
 
         } catch (e: Exception) {
+            if (e is CancellationException && (isStopped || !currentCoroutineContext().isActive)) {
+                // WorkManager stopped this worker (constraint lost, work replaced, system stop).
+                // This is not a failure: keep the local files and let WorkManager reschedule.
+                Log.w("FileUploadWorker", "Upload $uploadId stopped by WorkManager – will resume later")
+                throw e
+            }
             Log.e("FileUploadWorker", "Upload failed for $uploadId: ${e.message}", e)
 
             if (isTransientError(e)) {
-                Log.w("FileUploadWorker", "Transient failure on upload $uploadId (attempt $runAttemptCount) – scheduling retry.")
-                showRetryingNotification()
-                Result.retry()
+                if (runAttemptCount + 1 < MAX_ATTEMPTS) {
+                    Log.w("FileUploadWorker", "Transient failure on upload $uploadId (attempt ${runAttemptCount + 1}/$MAX_ATTEMPTS) – scheduling retry.")
+                    showRetryingNotification()
+                    Result.retry()
+                } else {
+                    // Out of attempts. Mark FAILED so the UI stops showing "Uploading…", but keep
+                    // the local file and sidecar: recovery retries it on the next launch/sign-in.
+                    Log.e("FileUploadWorker", "Upload $uploadId still failing after $MAX_ATTEMPTS attempts – deferring to recovery.")
+                    markFailed(docRef)
+                    showFailureNotification("Upload failed. It will be retried after the app restarts or you sign in again.")
+                    Result.failure()
+                }
             } else {
                 Log.e("FileUploadWorker", "Permanent failure on upload $uploadId – giving up.")
-                try {
-                    docRef.update("internalState", "BLOCKED").await()
-                } catch (_: Exception) { }
+                markFailed(docRef)
                 showFailureNotification("Upload could not be completed.")
                 cleanupTempFile(filePath, uploadId)
                 Result.failure()
@@ -270,24 +324,70 @@ class FileUploadWorker(
         }
     }
 
+    /**
+     * Awaits a Firebase upload and cancels the underlying transfer if this coroutine is
+     * cancelled, so a stopped worker doesn't leave an upload running in the background.
+     */
+    private suspend fun UploadTask.awaitOrCancel(): UploadTask.TaskSnapshot {
+        try {
+            return await()
+        } catch (e: CancellationException) {
+            cancel()
+            throw e
+        }
+    }
+
+    /**
+     * Marks the upload document FAILED so the UI can show it. Uses update(), so nothing is
+     * written if the document was never created (failure before the preview step).
+     */
+    private suspend fun markFailed(docRef: com.google.firebase.firestore.DocumentReference) {
+        try {
+            docRef.update(
+                mapOf(
+                    "uploadStatus" to "FAILED",
+                    "internalState" to "BLOCKED",
+                    "failedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
     private fun isTransientError(e: Exception): Boolean = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             e is ForegroundServiceStartNotAllowedException -> true
 
-        e is IOException -> {
-            val message = e.message ?: ""
-            !message.startsWith("Temp file missing") &&
-                !message.startsWith("Temp file is zero bytes")
-        }
+        e is FirebaseNetworkException -> true
+
+        // A Firebase task cancelled while this worker is still running (the stopped-worker
+        // case is handled before this is called).
+        e is CancellationException -> true
+
+        // A missing local file will not appear by retrying.
+        e is FileNotFoundException -> false
+
+        e is IOException -> true
+
         e is StorageException -> {
-            e.errorCode != StorageException.ERROR_NOT_AUTHENTICATED &&
-                e.errorCode != StorageException.ERROR_NOT_AUTHORIZED
+            when (e.errorCode) {
+                // Network problems surface as UNKNOWN or RETRY_LIMIT_EXCEEDED.
+                StorageException.ERROR_UNKNOWN,
+                StorageException.ERROR_RETRY_LIMIT_EXCEEDED,
+                StorageException.ERROR_INVALID_CHECKSUM,
+                StorageException.ERROR_CANCELED -> true
+                // Auth/permission, missing bucket/project/object and quota won't fix themselves.
+                else -> false
+            }
         }
         e is FirebaseFirestoreException -> {
             when (e.code) {
                 FirebaseFirestoreException.Code.UNAVAILABLE,
                 FirebaseFirestoreException.Code.DEADLINE_EXCEEDED,
-                FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED -> true
+                FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED,
+                FirebaseFirestoreException.Code.ABORTED -> true
                 else -> false
             }
         }
@@ -492,4 +592,4 @@ class FileUploadWorker(
             .build()
         notificationManager.notify(notificationId + 2, notification)
     }
-}
+}

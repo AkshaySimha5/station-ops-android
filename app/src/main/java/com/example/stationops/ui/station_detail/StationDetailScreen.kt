@@ -547,18 +547,24 @@ fun RowScope.FileItemView(
                 }
             }
 
-            // Upload-in-progress indicator (no FAILED badge)
+            // Upload status badge: failed uploads get their own badge instead of
+            // showing "Uploading…" forever.
             if (file.uploadStatus != "COMPLETED") {
+                val failed = file.isFailed
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(4.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .background(
+                            if (failed) MaterialTheme.colorScheme.error
+                            else Color.Black.copy(alpha = 0.6f),
+                            RoundedCornerShape(8.dp)
+                        )
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "Uploading…",
-                        color = Color.White,
+                        text = if (failed) "Failed" else "Uploading…",
+                        color = if (failed) MaterialTheme.colorScheme.onError else Color.White,
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
