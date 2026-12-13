@@ -11,3 +11,12 @@ local.properties
 app/google-services.json
 tree.txt
 .kotlin/
+
+# Signed build output from Android Studio's "Generate Signed App Bundle or APK" wizard
+/app/release/
+*.apk
+*.aab
+
+# Signing keys must never be committed
+*.jks
+*.keystore

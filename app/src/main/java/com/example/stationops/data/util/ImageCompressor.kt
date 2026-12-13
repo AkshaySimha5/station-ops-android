@@ -101,6 +101,14 @@ object ImageCompressor {
                 sampledBitmap
             }
 
+            // Measurement log: original vs decoded vs final pixel dimensions. Peak decode memory
+            // is roughly width * height * 4 bytes, so these show how much sampling saved.
+            Log.i(
+                TAG,
+                "Dimensions $uploadId: original=${origWidth}x${origHeight} sampleSize=$sampleSize " +
+                    "decoded=${currentWidth}x${currentHeight} final=${finalBitmap.width}x${finalBitmap.height}"
+            )
+
             // Pass 4: Determine output format, quality, matching extension, and construct outputFile
             val hasAlpha = finalBitmap.hasAlpha() && isPng
             val (format, quality) = determineCompressFormatAndQuality(hasAlpha)

@@ -37,6 +37,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.io.FileNotFoundException
@@ -74,6 +76,21 @@ class FileUploadWorker(
          * gives it a fresh set of attempts on the next app launch or sign-in.
          */
         const val MAX_ATTEMPTS = 8
+
+        /**
+         * Serializes video transcoding across all upload workers in this process.
+         *
+         * LightCompressor is not safe to run concurrently: VideoCompressor is a process-wide
+         * singleton holding a single `job`, every compression checks one shared static
+         * `Compressor.isRunning` flag, and `VideoCompressor.cancel()` clears that flag for all
+         * compressions at once. Each compression also holds a hardware decoder + encoder, and
+         * devices allow only a few codec instances. Parallel video uploads therefore failed or
+         * cancelled each other (observed: a 119 MB clip failing in 1.8 s while three others
+         * were transcoding). With this lock only one transcode runs, so a cancel can only stop
+         * its own compression. The lock is suspending and cancellable: a worker stopped while
+         * waiting simply leaves the queue.
+         */
+        private val videoCompressionLock = Mutex()
     }
 
     private val notificationId: Int by lazy {
@@ -413,6 +430,7 @@ class FileUploadWorker(
     ): File? {
         val sourceSizeMb = sourceFile.length() / (1024f * 1024f)
         if (sourceSizeMb <= 30f) {
+            Log.i("FileUploadWorker", "VideoStats $uploadId: skipped source=${sourceFile.length()} (<= 30 MB)")
             return sourceFile
         }
 
@@ -427,7 +445,26 @@ class FileUploadWorker(
             else -> VideoQuality.MEDIUM
         }
 
-        return compressVideoOnce(sourceFile, outputName, quality) ?: sourceFile
+        // Only one video is transcoded at a time (see videoCompressionLock). Other video uploads
+        // wait here; photos and the uploads themselves still run in parallel.
+        val queuedAt = System.currentTimeMillis()
+        if (videoCompressionLock.isLocked) {
+            updateProgressNotification("Waiting for another video to finish compressing…", 0, 100)
+        }
+        var startedAt = queuedAt
+        val result = videoCompressionLock.withLock {
+            startedAt = System.currentTimeMillis()
+            compressVideoOnce(sourceFile, outputName, quality)
+        }
+        // Measurement log: source vs compressed size, time spent waiting for the lock, and how
+        // long transcoding itself took.
+        Log.i(
+            "FileUploadWorker",
+            "VideoStats $uploadId: quality=$quality source=${sourceFile.length()} " +
+                "compressed=${result?.length() ?: -1} waitedMs=${startedAt - queuedAt} " +
+                "ms=${System.currentTimeMillis() - startedAt}"
+        )
+        return result ?: sourceFile
     }
 
     private suspend fun compressVideoOnce(
@@ -478,7 +515,7 @@ class FileUploadWorker(
                     }
 
                     override fun onFailure(index: Int, failureMessage: String) {
-                        Log.w("FileUploadWorker", "Video compression failed: $failureMessage.")
+                        Log.w("FileUploadWorker", "Video compression failed for ${sourceFile.name} (${sourceFile.length()} bytes, quality=$quality): '$failureMessage'")
                         completeOnce(null)
                     }
 
